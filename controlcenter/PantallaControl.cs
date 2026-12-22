@@ -13,29 +13,47 @@ namespace controlcenter
     public partial class PantallaControl : UserControl
     {
         private TrackBar slider;
+        private Label brightnessValueLabel;
         public PantallaControl()
         {
             InitializeComponent();
             SetupUI();
-            Load += (s, e) => {
-                switch (dosu.System.BrightnessMGMT.GetBrightness())
-                {
-                    case -2:
-                        // error obteniendo brillo
-                        slider.Enabled = false;
-                        break;
-                    case -1:
-                        // error obteniendo monitor
-                        slider.Enabled = false;
-                        break;
-                    case null:
-                        slider.Enabled = false;
-                        break;
-                    default:
-                        slider.Value = (int)dosu.System.BrightnessMGMT.GetBrightness()!;
-                        break;
-                }
-            };
+            Load += async (s, e) => await LoadBrightnessAsync();
+        }
+
+        private async Task LoadBrightnessAsync()
+        {
+            slider.Enabled = false;
+            brightnessValueLabel.Text = (string)T("loading");
+
+            Task<int?> readTask = Task.Run(() => dosu.System.BrightnessMGMT.GetBrightness());
+            Task completedTask = await Task.WhenAny(readTask, Task.Delay(TimeSpan.FromSeconds(5)));
+            if (completedTask != readTask)
+            {
+                brightnessValueLabel.Text = (string)T("unavailable");
+                return;
+            }
+
+            int? brightness;
+            try
+            {
+                brightness = await readTask;
+            }
+            catch
+            {
+                brightness = null;
+            }
+
+            if (brightness is >= 0 and <= 100)
+            {
+                slider.Value = brightness.Value;
+                brightnessValueLabel.Text = $"{brightness.Value}%";
+                slider.Enabled = true;
+            }
+            else
+            {
+                brightnessValueLabel.Text = (string)T("unavailable");
+            }
         }
 
         private void PantallaControl_Load(object sender, EventArgs e)
@@ -74,11 +92,11 @@ namespace controlcenter
             };
 
             // Label con el brillo
-            Label lbl2 = new Label();
-            lbl2.Text = dosu.System.BrightnessLaptopMGMT.GetBrightness().ToString()+'%';
-            lbl2.Font = new Font("Segoe UI", 11);
-            lbl2.AutoSize = true;
-            lbl2.Location = new Point(285, 70);
+            brightnessValueLabel = new Label();
+            brightnessValueLabel.Text = (string)T("loading");
+            brightnessValueLabel.Font = new Font("Segoe UI", 11);
+            brightnessValueLabel.AutoSize = true;
+            brightnessValueLabel.Location = new Point(285, 70);
 
             DPKCore.Models.Manifest manifest = new()
             {
@@ -96,8 +114,21 @@ namespace controlcenter
             button.AutoSize = true;
             button.Location = new Point(20, 130);
             button.Click += async (s, e) => {
-                //await dosu.BrightnessLaptopMGMT.SetBrightnessAsync((byte)slider.Value);
-                dosu.System.BrightnessLaptopMGMT.SetBrightness((byte)slider.Value, manifest);
+                button.Enabled = false;
+                try
+                {
+                    int requestedBrightness = slider.Value;
+                    await Task.Run(() => dosu.System.BrightnessLaptopMGMT.SetBrightness((byte)requestedBrightness, manifest));
+                    brightnessValueLabel.Text = $"{requestedBrightness}%";
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(ex.Message, (string)T("err"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                finally
+                {
+                    button.Enabled = true;
+                }
             };
             button.Font = new Font("Segoe UI", 11);
 
@@ -106,7 +137,7 @@ namespace controlcenter
             this.Controls.Add(icono);
             this.Controls.Add(lbl);
             this.Controls.Add(slider);
-            this.Controls.Add(lbl2);
+            this.Controls.Add(brightnessValueLabel);
             this.Controls.Add(button);
             
             
