@@ -73,7 +73,7 @@ public static class Traductor
 
         try
         {
-            string jsonp = $"https://repoficialx.xyz/deneOS/api/{idioma}.json";
+            string jsonp = $"https://repoficialx-cdn.vercel.app/strings/deneos/{idioma}.json";
             string ojson = await client.GetStringAsync(jsonp);
             if (File.ReadAllText(ruta) != ojson)
             {
