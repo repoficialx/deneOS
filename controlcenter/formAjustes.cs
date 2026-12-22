@@ -112,11 +112,6 @@ namespace controlcenter
             btnCustom.Image = RedimensionarImagen(Properties.Resources.icons8_windows_10_personalization_100, scaledpx, scaledpx) as Image;
             btnWifi.Image = RedimensionarImagen(Properties.Resources.icons8_wifi_100, scaledpx, scaledpx) as Image;
 
-            while (!global.isReady)
-            {
-
-            }
-
             // Textos traducidos
 
             Text = (string)T("controlcenter");

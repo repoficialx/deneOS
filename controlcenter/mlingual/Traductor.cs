@@ -35,7 +35,7 @@ public static class Traductor
         }
     }
     private static readonly HttpClient client = new HttpClient();
-    public async static void Cargar(string idioma)
+    public static void Cargar(string idioma)
     {
         UN_ST = false;
         string ruta = Path.Combine(@"C:\DENEOS\", "lang", $"{idioma}.json");
@@ -43,49 +43,49 @@ public static class Traductor
 
         if (File.Exists(ruta))
         {
-            string json = File.ReadAllText(ruta);
-
-            if (isConnected())
+            try
             {
-                try
-                {
-                    string server = "https://repoficialx.xyz/deneOS/api/";
-                    string jsonp = server + idioma + ".json";
-                    
-
-                    string ojson = await client.GetStringAsync(jsonp);
-                    //MessageBox.Show("Server recibido");
-
-                    if (json != ojson)
-                    {
-                        //MessageBox.Show("Actualización disponible");
-                        File.WriteAllText(ruta, ojson);
-                        json = ojson;
-                        //MessageBox.Show("Actualizado");
-                    }
-                    else
-                    {
-                        //MessageBox.Show("Ya actualizado");
-                    }
-                }
-                catch
-                {
-                    // mantener traducción local
-                }
+                string json = File.ReadAllText(ruta);
+                traducciones = JsonSerializer.Deserialize<Dictionary<string, string>>(json)
+                    ?? new Dictionary<string, string>();
             }
-
-            //MessageBox.Show(json);
-            
-            traducciones = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
-
-
+            catch
+            {
+                traducciones = new Dictionary<string, string>();
+            }
         }
         else
         {
-            //MessageBox.Show("no hay trads");
             traducciones = new Dictionary<string, string>(); // vacío si no existe  
         }
+
+        // The local language is ready for the UI; network refresh must not block startup.
         global.isReady = true;
+
+        if (File.Exists(ruta))
+            _ = RefreshTranslationsAsync(ruta, idioma);
+    }
+
+    private static async Task RefreshTranslationsAsync(string ruta, string idioma)
+    {
+        if (!isConnected())
+            return;
+
+        try
+        {
+            string jsonp = $"https://repoficialx.xyz/deneOS/api/{idioma}.json";
+            string ojson = await client.GetStringAsync(jsonp);
+            if (File.ReadAllText(ruta) != ojson)
+            {
+                File.WriteAllText(ruta, ojson);
+                traducciones = JsonSerializer.Deserialize<Dictionary<string, string>>(ojson)
+                    ?? new Dictionary<string, string>();
+            }
+        }
+        catch
+        {
+            // Keep using the local translation when the remote refresh fails.
+        }
     }
     public static object T(string clave)
     {
