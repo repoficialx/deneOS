@@ -20,7 +20,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="dosu" Version="1.0.0" />
+    <PackageReference Include="dosu" Version="0.5.1" />
     <PackageReference Include="DPKCore" Version="1.0.0" />
   </ItemGroup>
 

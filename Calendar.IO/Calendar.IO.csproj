@@ -13,8 +13,8 @@
     <EnableMsixTooling>true</EnableMsixTooling>
     <Nullable>enable</Nullable>
 	  <SelfContained>true</SelfContained>
-	  <PublishSingleFile>true</PublishSingleFile>
 	  <EnableWindowsTargeting>true</EnableWindowsTargeting>
+	  <PlatformTarget>AnyCPU</PlatformTarget>
   </PropertyGroup>
 
   <ItemGroup>
