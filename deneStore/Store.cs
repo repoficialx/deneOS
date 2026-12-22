@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
@@ -776,7 +777,7 @@ namespace deneStore
             {
                 string exePath = GetInstalledExePath(app);
 
-                if (File.Exists(exePath))
+                if (File.Exists(exePath) && !HasUpdate(app))
                 {
                     RunApp(exePath);
                 }
@@ -809,9 +810,31 @@ namespace deneStore
         {
             string exePath = GetInstalledExePath(app);
 
-            button.Text = File.Exists(exePath)
-                ? "Run ▶"
-                : "Install ▶";
+            button.Text = !File.Exists(exePath)
+                ? "Install ▶"
+                : HasUpdate(app) ? $"Update {app.version} ⬇" : "Run ▶";
+        }
+
+        private static string GetInstalledVersionPath(App app) =>
+            Path.Combine(GetAppDirectory(app.code), ".deneStore-version.json");
+
+        private static bool HasUpdate(App app)
+        {
+            if (string.IsNullOrWhiteSpace(app.version)) return false;
+            try
+            {
+                string path = GetInstalledVersionPath(app);
+                // Las instalaciones anteriores no tienen marcador local:
+                // actualizar una vez establece su línea base de versión.
+                if (!File.Exists(path)) return true;
+                using JsonDocument installed = JsonDocument.Parse(File.ReadAllText(path));
+                string current = installed.RootElement.GetProperty("version").GetString() ?? "";
+                if (Version.TryParse(app.version.TrimStart('v', 'V'), out var latest) &&
+                    Version.TryParse(current.TrimStart('v', 'V'), out var local))
+                    return latest > local;
+                return !string.Equals(app.version, current, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
         }
 
         private void RunApp(string exePath)
@@ -841,9 +864,13 @@ namespace deneStore
         {
             Uri downloadUri = ResolveUrl(app.downloadUrl);
 
-            bool isDpk = downloadUri.AbsolutePath.EndsWith(
-                ".dpk",
-                StringComparison.OrdinalIgnoreCase);
+            bool isDpk = string.Equals(
+                    app.packageType,
+                    "dpk",
+                    StringComparison.OrdinalIgnoreCase) ||
+                downloadUri.AbsolutePath.EndsWith(
+                    ".dpk",
+                    StringComparison.OrdinalIgnoreCase);
 
             string destination;
 
@@ -965,6 +992,21 @@ namespace deneStore
                 {
                     throw new InvalidOperationException(
                         $"DPKXT terminó con el código {process.ExitCode}.");
+                }
+
+                using (var archive = ZipFile.OpenRead(destination))
+                {
+                    var entry = archive.GetEntry("meta/manifest.json")
+                        ?? throw new InvalidDataException("El DPK no contiene meta/manifest.json.");
+                    using var manifestStream = entry.Open();
+                    using var manifest = JsonDocument.Parse(manifestStream);
+                    string packageVersion = manifest.RootElement.TryGetProperty("version", out var versionElement)
+                        ? versionElement.GetString() ?? app.version
+                        : app.version;
+                    Directory.CreateDirectory(GetAppDirectory(app.code));
+                    File.WriteAllText(GetInstalledVersionPath(app), JsonSerializer.Serialize(
+                        new InstalledPackageInfo { version = packageVersion },
+                        new JsonSerializerOptions { WriteIndented = true }));
                 }
 
                 if (Debugger.IsAttached)
@@ -1210,7 +1252,9 @@ namespace deneStore
                 description = app.Description,
                 imageUrl = app.ImageUrl,
                 downloadUrl = app.DownloadUrl,
-                code = app.Code
+                code = app.Code,
+                version = app.Version,
+                packageType = app.PackageType
             };
         }
 
@@ -1221,6 +1265,13 @@ namespace deneStore
             public string imageUrl { get; set; } = "";
             public string downloadUrl { get; set; } = "";
             public string code { get; set; } = "";
+            public string version { get; set; } = "";
+            public string packageType { get; set; } = "";
+        }
+
+        private sealed class InstalledPackageInfo
+        {
+            public string version { get; set; } = "";
         }
     }
 }

@@ -45,6 +45,8 @@ public sealed class StoreApp
     public string ImageUrl { get; set; } = "";
     public string DownloadUrl { get; set; } = "";
     public string Code { get; set; } = "";
+    public string Version { get; set; } = "";
+    public string PackageType { get; set; } = "";
 }
 
 public sealed class AppCatalog
