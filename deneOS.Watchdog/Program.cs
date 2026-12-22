@@ -18,9 +18,8 @@ foreach (var arg in args)
         ctx.Flags.Add(arg);
 }
 
-// -------------------- START PIPE SERVER --------------------
-
-_ = Task.Run(RunPipeServer);
+var watchdogController = new WatchdogController();
+_ = Task.Run(() => RunPipeServer(watchdogController.ReportHeartbeat));
 
 // -------------------- MODE SWITCH --------------------
 
@@ -47,12 +46,9 @@ switch (ctx.Mode)
 
 void RunShellBoot(BootContext ctx)
 {
-    var watchdog = new WatchdogController();
-
-    watchdog.StartMode(WatchdogMode.ShellBoot);
-
-    watchdog.WaitForDeneOSOrLaunch();
-    watchdog.StartMonitoring();
+    watchdogController.StartMode(WatchdogMode.ShellBoot);
+    watchdogController.WaitForDeneOSOrLaunch();
+    watchdogController.StartMonitoring();
 }
 
 void RunStartupBoot(BootContext ctx)
@@ -72,30 +68,32 @@ void ShowError()
 
 // -------------------- PIPE SERVER --------------------
 
-async Task RunPipeServer()
+async Task RunPipeServer(Action reportHeartbeat)
 {
     const string PipeName = "deneos-heartbeat";
 
-    var server = new NamedPipeServerStream(PipeName, PipeDirection.InOut);
-
-    DateTime lastSeen = DateTime.Now;
-
     while (true)
     {
+        using var server = new NamedPipeServerStream(PipeName, PipeDirection.InOut);
         await server.WaitForConnectionAsync();
 
         using var reader = new StreamReader(server);
         using var writer = new StreamWriter(server) { AutoFlush = true };
-
-        while (server.IsConnected)
+        try
         {
-            var msg = await reader.ReadLineAsync();
-
-            if (msg != null)
+            while (server.IsConnected)
             {
-                lastSeen = DateTime.Now;
+                var msg = await reader.ReadLineAsync();
+                if (msg == null)
+                    break;
+
+                reportHeartbeat();
                 await writer.WriteLineAsync("PONG");
             }
+        }
+        catch (IOException)
+        {
+            // The client disconnected; create a fresh pipe for the next connection.
         }
     }
 }
@@ -113,7 +111,7 @@ class BootContext
 class WatchdogController
 {
     private Process? deneOSProcess;
-    private DateTime lastHeartbeat = DateTime.Now;
+    private long lastHeartbeatUtcTicks;
 
     public void StartMode(WatchdogMode mode)
     {
@@ -122,7 +120,7 @@ class WatchdogController
 
     public void WaitForDeneOSOrLaunch()
     {
-        if (!IsProcessRunning("deneOS"))
+        if (deneOSProcess == null && !TryAttachToRunningDeneOS())
             LaunchDeneOS();
 
         WaitForReadySignal(10000);
@@ -135,7 +133,7 @@ class WatchdogController
             if (!IsProcessRunning("deneOS"))
                 LaunchDeneOS();
 
-            if (HasHeartbeatTimedOut())
+            if (HasHeartbeatTimedOut() && deneOSProcess is { HasExited: false })
                 RestartDeneOS();
 
             Thread.Sleep(1000);
@@ -144,8 +142,17 @@ class WatchdogController
 
     private void LaunchDeneOS()
     {
+        if (IsProcessRunning("deneOS"))
+        {
+            TryAttachToRunningDeneOS();
+            return;
+        }
+
         deneOSProcess = Process.Start(@"C:\DENEOS\core\deneOS.exe");
     }
+
+    public void ReportHeartbeat()
+        => Interlocked.Exchange(ref lastHeartbeatUtcTicks, DateTime.UtcNow.Ticks);
 
     private void WaitForReadySignal(int timeout)
     {
@@ -159,23 +166,52 @@ class WatchdogController
             Thread.Sleep(200);
         }
 
-        LaunchDeneOS();
+        if (!IsProcessRunning("deneOS"))
+            LaunchDeneOS();
     }
 
     private bool IsProcessRunning(string name)
         => Process.GetProcessesByName(name).Length > 0;
 
     private bool IsDenesOSReady()
-        => true;
+    {
+        long ticks = Interlocked.Read(ref lastHeartbeatUtcTicks);
+        return ticks != 0 && DateTime.UtcNow.Ticks - ticks <= TimeSpan.FromSeconds(5).Ticks;
+    }
 
     private bool HasHeartbeatTimedOut()
     {
-        return (DateTime.Now - lastHeartbeat).TotalSeconds > 5;
+        long ticks = Interlocked.Read(ref lastHeartbeatUtcTicks);
+        return ticks != 0 && DateTime.UtcNow.Ticks - ticks > TimeSpan.FromSeconds(5).Ticks;
     }
 
     private void RestartDeneOS()
     {
-        LaunchDeneOS();
+        try
+        {
+            if (deneOSProcess is { HasExited: false })
+                deneOSProcess.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException)
+        {
+            // The process exited while the watchdog was preparing the restart.
+        }
+
+        deneOSProcess?.Dispose();
+        deneOSProcess = null;
+        Interlocked.Exchange(ref lastHeartbeatUtcTicks, 0);
+        if (!IsProcessRunning("deneOS"))
+            LaunchDeneOS();
+    }
+
+    private bool TryAttachToRunningDeneOS()
+    {
+        Process? process = Process.GetProcessesByName("deneOS").FirstOrDefault();
+        if (process == null)
+            return false;
+
+        deneOSProcess = process;
+        return true;
     }
 }
 
